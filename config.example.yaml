@@ -1,0 +1,300 @@
+# ============================================================================
+# AWS Governance Agent - Example Configuration
+# ============================================================================
+# Copy this file to config.yaml and customize for your environment
+#
+# Configuration can be loaded from multiple sources (in priority order):
+#   1. Environment variables (highest priority)
+#   2. S3 configuration file
+#   3. AWS Systems Manager Parameter Store
+#   4. Local configuration file (this file)
+#   5. Default values (lowest priority)
+#
+# Requirements: 8.1, 8.5
+# ============================================================================
+
+# ============================================================================
+# Agent Identity and Basic Settings
+# ============================================================================
+
+# Unique name for this agent instance (useful for multi-agent deployments)
+agent_name: "governance-agent-prod"
+
+# AWS regions to monitor
+# The agent will discover and monitor resources across all specified regions
+aws_regions:
+  - us-east-1
+  - us-west-2
+  - eu-west-1
+
+# AWS account IDs to monitor
+# For multi-account governance, list all account IDs
+# The agent must have cross-account IAM roles configured for each account
+aws_accounts:
+  - "123456789012"  # Production account
+  - "234567890123"  # Development account
+
+# ============================================================================
+# Resource Discovery Configuration
+# ============================================================================
+
+# Resource discovery interval in seconds
+# How often the agent scans for new/modified resources (default: 300 = 5 minutes)
+# Minimum: 60 seconds, Maximum: 3600 seconds
+discovery_interval: 300
+
+# Resource types to discover and monitor
+# Comment out resource types you don't want to monitor
+resource_types:
+  - "ec2:instance"
+  - "ec2:volume"
+  - "ec2:snapshot"
+  - "ec2:security-group"
+  - "s3:bucket"
+  - "iam:role"
+  - "iam:user"
+  - "iam:policy"
+  - "rds:instance"
+  - "rds:cluster"
+  - "lambda:function"
+  - "dynamodb:table"
+  - "ecs:cluster"
+  - "ecs:service"
+
+# Enable event-driven discovery (requires EventBridge configuration)
+# When enabled, the agent responds immediately to resource creation/modification events
+event_driven_discovery: false
+
+# EventBridge rule ARN (required if event_driven_discovery is true)
+# eventbridge_rule_arn: "arn:aws:events:us-east-1:123456789012:rule/governance-agent-events"
+
+# ============================================================================
+# Policy Configuration
+# ============================================================================
+
+# Policy source location
+# Supported formats:
+#   - s3://bucket-name/path/to/policies/       (recommended for production)
+#   - file:///absolute/path/to/policies/       (for local testing)
+#   - parameter-store://path/to/policies       (for AWS Parameter Store)
+policy_source: "s3://governance-agent-config/policies/"
+
+# Policy reload interval in seconds
+# How often to check for policy updates (default: 60 seconds)
+# Set to 0 to disable automatic reloading
+policy_reload_interval: 60
+
+# ============================================================================
+# Audit and Compliance Configuration
+# ============================================================================
+
+audit_storage:
+  # DynamoDB table for recent audit entries (fast querying)
+  dynamodb_table: "governance-agent-audit"
+  
+  # S3 bucket for long-term audit archive (cost-effective storage)
+  s3_bucket: "governance-agent-audit-archive"
+  
+  # Days before archiving audit logs from DynamoDB to S3 (default: 90)
+  archive_after_days: 90
+  
+  # Enable batch writing for better performance (default: true)
+  batch_writes: true
+  
+  # Batch size for audit log writes (default: 25, max: 25 for DynamoDB)
+  batch_size: 25
+
+# Compliance report generation
+compliance_reports:
+  # Enable automatic compliance report generation
+  enabled: true
+  
+  # Report generation schedule (cron format)
+  # Default: daily at 2 AM UTC
+  schedule: "0 2 * * *"
+  
+  # S3 bucket for compliance reports
+  s3_bucket: "governance-agent-audit-archive"
+  
+  # S3 prefix for reports
+  s3_prefix: "compliance-reports/"
+
+# ============================================================================
+# Notification Configuration
+# ============================================================================
+
+notification_channels:
+  # SNS topic for critical alerts
+  - channel_type: "sns"
+    endpoint: "arn:aws:sns:us-east-1:123456789012:governance-agent-critical"
+    severity_threshold: "CRITICAL"
+    
+  # SNS topic for high-severity alerts
+  - channel_type: "sns"
+    endpoint: "arn:aws:sns:us-east-1:123456789012:governance-agent-alerts"
+    severity_threshold: "HIGH"
+  
+  # Email for medium-severity notifications
+  - channel_type: "email"
+    endpoint: "admin@example.com"
+    severity_threshold: "MEDIUM"
+  
+  # Slack webhook for all notifications (optional)
+  # Uncomment and configure to enable Slack notifications
+  # - channel_type: "slack"
+  #   endpoint: "https://hooks.slack.com/services/YOUR/WEBHOOK/URL"
+  #   severity_threshold: "LOW"
+  #   # Optional: customize Slack message format
+  #   format:
+  #     username: "AWS Governance Agent"
+  #     icon_emoji: ":shield:"
+
+# ============================================================================
+# Remediation Configuration
+# ============================================================================
+
+# Auto-remediation threshold
+# Policies with severity at or below this level will be auto-remediated
+# without user confirmation. Valid values: LOW, MEDIUM, HIGH, CRITICAL
+# Requirement: 8.3
+auto_remediation_threshold: "LOW"
+
+# Confirmation timeout behavior
+# What to do when a confirmation request times out
+# Valid values: APPROVE, REJECT, ESCALATE
+confirmation_timeout_behavior: "REJECT"
+
+# Enable dry-run mode (no actual changes will be made)
+# Useful for testing policies before enabling auto-remediation
+dry_run: false
+
+# ============================================================================
+# Error Handling and Resilience
+# ============================================================================
+
+# Retry policy for AWS API calls
+# Requirement: 7.1
+retry_policy:
+  # Maximum number of retry attempts (default: 3)
+  max_attempts: 3
+  
+  # Initial delay before first retry in seconds (default: 1.0)
+  initial_delay: 1.0
+  
+  # Backoff multiplier for exponential backoff (default: 2.0)
+  backoff_multiplier: 2.0
+  
+  # Maximum delay between retries in seconds (default: 30.0)
+  max_delay: 30.0
+  
+  # Jitter to add randomness to retry delays (default: true)
+  jitter: true
+
+# Rate limiting configuration
+# Requirement: 7.2
+rate_limiting:
+  # Enable rate limiting (default: true)
+  enabled: true
+  
+  # Requests per second per AWS service (default: 10)
+  requests_per_second: 10
+  
+  # Burst capacity (default: 20)
+  burst_capacity: 20
+  
+  # Respect AWS Retry-After headers (default: true)
+  respect_retry_after: true
+
+# State persistence configuration
+# Requirement: 7.5
+state_persistence:
+  # DynamoDB table for persisting agent state
+  dynamodb_table: "governance-agent-state"
+  
+  # How often to persist state in seconds (default: 60)
+  persist_interval: 60
+  
+  # Enable state recovery on restart (default: true)
+  enable_recovery: true
+
+# ============================================================================
+# Timeout Configuration
+# ============================================================================
+
+# Default timeout values in seconds
+timeout_defaults:
+  # Timeout for user confirmation requests (default: 3600 = 1 hour)
+  confirmation_default: 3600
+  
+  # Timeout for AWS API calls (default: 30 seconds)
+  api_call: 30
+  
+  # Timeout for resource discovery scans (default: 300 = 5 minutes)
+  discovery_scan: 300
+  
+  # Timeout for policy evaluation (default: 60 seconds)
+  policy_evaluation: 60
+  
+  # Timeout for remediation action execution (default: 120 seconds)
+  action_execution: 120
+
+# ============================================================================
+# Logging Configuration
+# ============================================================================
+
+logging:
+  # Log level: DEBUG, INFO, WARNING, ERROR, CRITICAL
+  level: "INFO"
+  
+  # Log format: json or text
+  format: "json"
+  
+  # CloudWatch log group (if running on AWS)
+  cloudwatch_log_group: "/aws/governance-agent"
+  
+  # CloudWatch log stream prefix
+  cloudwatch_log_stream_prefix: "agent"
+  
+  # Enable structured logging (default: true)
+  structured: true
+
+# ============================================================================
+# Advanced Configuration
+# ============================================================================
+
+# Task scheduler configuration
+scheduler:
+  # Maximum concurrent tasks (default: 10)
+  max_concurrent_tasks: 10
+  
+  # Task queue size (default: 100)
+  queue_size: 100
+  
+  # Enable task prioritization (default: true)
+  enable_prioritization: true
+
+# Performance tuning
+performance:
+  # Enable resource inventory caching (default: true)
+  cache_inventory: true
+  
+  # Cache TTL in seconds (default: 300 = 5 minutes)
+  cache_ttl: 300
+  
+  # Maximum resources to process in parallel (default: 50)
+  max_parallel_resources: 50
+
+# Multi-account configuration
+multi_account:
+  # Enable multi-account governance (default: false)
+  enabled: false
+  
+  # IAM role name to assume in target accounts
+  # This role must exist in all target accounts with appropriate permissions
+  assume_role_name: "GovernanceAgentRole"
+  
+  # External ID for role assumption (optional, for added security)
+  # external_id: "unique-external-id-12345"
+  
+  # Session duration in seconds (default: 3600 = 1 hour)
+  session_duration: 3600

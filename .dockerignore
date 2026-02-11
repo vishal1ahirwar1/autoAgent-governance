@@ -1,0 +1,62 @@
+# Git files
+.git
+.gitignore
+.gitattributes
+
+# Python cache
+__pycache__
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Virtual environments
+venv/
+env/
+ENV/
+.venv
+
+# Testing
+.pytest_cache/
+.hypothesis/
+htmlcov/
+.coverage
+.coverage.*
+*.cover
+.tox/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Documentation
+*.md
+!README.md
+docs/
+
+# CloudFormation templates (not needed in container)
+cloudformation/
+
+# Kiro specs
+.kiro/
+
+# Tests (not needed in production container)
+tests/
+pytest.ini
+
+# Build artifacts
+build/
+dist/
+*.egg-info/
+
+# Local configuration files
+config.yaml
+*.local.yaml
+
+# Logs
+*.log
+logs/

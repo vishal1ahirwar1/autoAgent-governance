@@ -1,0 +1,34 @@
+# Policy: Security Group Open SSH
+# Identifies security groups with SSH (port 22) open to the internet
+
+policy_id: "security-004"
+name: "Security Group Open SSH"
+description: "Security groups should not allow SSH access from 0.0.0.0/0"
+policy_type: "security"
+
+resource_types:
+  - "ec2:security-group"
+
+conditions:
+  # Check if any ingress rule allows SSH from 0.0.0.0/0
+  - field: "ingress_rules"
+    operator: "contains"
+    value:
+      protocol: "tcp"
+      from_port: 22
+      to_port: 22
+      cidr: "0.0.0.0/0"
+
+# Remediation: Remove the overly permissive SSH rule
+remediation:
+  auto_remediate: false
+  action_type: "modify_configuration"
+  parameters:
+    action: "revoke_ingress"
+    protocol: "tcp"
+    from_port: 22
+    to_port: 22
+    cidr: "0.0.0.0/0"
+
+requires_confirmation: true
+severity: "CRITICAL"

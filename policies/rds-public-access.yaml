@@ -1,0 +1,28 @@
+# Policy: RDS Public Access
+# Prevents RDS instances from being publicly accessible
+
+policy_id: "security-003"
+name: "RDS Public Access Prevention"
+description: "RDS instances should not be publicly accessible to prevent unauthorized access"
+policy_type: "security"
+
+resource_types:
+  - "rds:instance"
+  - "rds:cluster"
+
+conditions:
+  - field: "publicly_accessible"
+    operator: "eq"
+    value: false
+
+# Remediation: Modify RDS instance to disable public access
+remediation:
+  auto_remediate: false
+  action_type: "modify_configuration"
+  parameters:
+    publicly_accessible: false
+    # Optional: Apply immediately or during next maintenance window
+    apply_immediately: false
+
+requires_confirmation: true
+severity: "CRITICAL"

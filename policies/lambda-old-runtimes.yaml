@@ -1,0 +1,35 @@
+# Policy: Lambda Deprecated Runtimes
+# Identifies Lambda functions using deprecated or soon-to-be-deprecated runtimes
+
+policy_id: "compliance-002"
+name: "Lambda Deprecated Runtimes"
+description: "Lambda functions should not use deprecated runtimes"
+policy_type: "compliance"
+
+resource_types:
+  - "lambda:function"
+
+conditions:
+  - field: "runtime"
+    operator: "not_in"
+    value:
+      # Deprecated runtimes (as of 2024)
+      - "python2.7"
+      - "python3.6"
+      - "nodejs10.x"
+      - "nodejs12.x"
+      - "dotnetcore2.1"
+      - "ruby2.5"
+
+# Remediation: Notify user to update runtime
+# Note: Runtime updates require code changes and testing
+remediation:
+  auto_remediate: false
+  action_type: "add_tag"
+  parameters:
+    tags:
+      RuntimeStatus: "deprecated"
+      RequiresUpdate: "true"
+
+requires_confirmation: false
+severity: "HIGH"

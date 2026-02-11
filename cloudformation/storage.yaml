@@ -1,0 +1,277 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'AWS Governance Agent - Storage Infrastructure (DynamoDB Tables, S3 Buckets)'
+
+Parameters:
+  EnvironmentName:
+    Type: String
+    Default: governance-agent
+    Description: Environment name prefix for resources
+  
+  AuditArchiveRetentionDays:
+    Type: Number
+    Default: 2555
+    Description: Number of days to retain audit logs in S3 (default 7 years)
+  
+  AuditArchiveTransitionDays:
+    Type: Number
+    Default: 90
+    Description: Number of days before transitioning audit logs to Glacier
+
+Resources:
+  # DynamoDB Tables
+  StateTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub ${EnvironmentName}-state
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+        - AttributeName: entity_type
+          AttributeType: S
+        - AttributeName: created_at
+          AttributeType: N
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: entity-type-index
+          Keys:
+            - AttributeName: entity_type
+              KeyType: HASH
+            - AttributeName: created_at
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      Tags:
+        - Key: Name
+          Value: !Sub ${EnvironmentName}-state-table
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+  AuditTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub ${EnvironmentName}-audit
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: entry_id
+          AttributeType: S
+        - AttributeName: timestamp
+          AttributeType: N
+        - AttributeName: event_type
+          AttributeType: S
+        - AttributeName: resource_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: entry_id
+          KeyType: HASH
+        - AttributeName: timestamp
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: event-type-index
+          Keys:
+            - AttributeName: event_type
+              KeyType: HASH
+            - AttributeName: timestamp
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: resource-index
+          Keys:
+            - AttributeName: resource_id
+              KeyType: HASH
+            - AttributeName: timestamp
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      StreamSpecification:
+        StreamViewType: NEW_AND_OLD_IMAGES
+      Tags:
+        - Key: Name
+          Value: !Sub ${EnvironmentName}-audit-table
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+  # S3 Buckets
+  ConfigBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub ${EnvironmentName}-config-${AWS::AccountId}
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      VersioningConfiguration:
+        Status: Enabled
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: DeleteOldVersions
+            Status: Enabled
+            NoncurrentVersionExpirationInDays: 90
+      Tags:
+        - Key: Name
+          Value: !Sub ${EnvironmentName}-config-bucket
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+  ConfigBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ConfigBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource:
+              - !GetAtt ConfigBucket.Arn
+              - !Sub ${ConfigBucket.Arn}/*
+            Condition:
+              Bool:
+                'aws:SecureTransport': false
+          - Sid: DenyUnencryptedObjectUploads
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:PutObject'
+            Resource: !Sub ${ConfigBucket.Arn}/*
+            Condition:
+              StringNotEquals:
+                's3:x-amz-server-side-encryption': AES256
+
+  AuditArchiveBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub ${EnvironmentName}-audit-archive-${AWS::AccountId}
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      VersioningConfiguration:
+        Status: Enabled
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: TransitionToGlacier
+            Status: Enabled
+            Transitions:
+              - TransitionInDays: !Ref AuditArchiveTransitionDays
+                StorageClass: GLACIER
+          - Id: ExpireOldAudits
+            Status: Enabled
+            ExpirationInDays: !Ref AuditArchiveRetentionDays
+          - Id: DeleteOldVersions
+            Status: Enabled
+            NoncurrentVersionExpirationInDays: 90
+      Tags:
+        - Key: Name
+          Value: !Sub ${EnvironmentName}-audit-archive-bucket
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+  AuditArchiveBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref AuditArchiveBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource:
+              - !GetAtt AuditArchiveBucket.Arn
+              - !Sub ${AuditArchiveBucket.Arn}/*
+            Condition:
+              Bool:
+                'aws:SecureTransport': false
+          - Sid: DenyUnencryptedObjectUploads
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:PutObject'
+            Resource: !Sub ${AuditArchiveBucket.Arn}/*
+            Condition:
+              StringNotEquals:
+                's3:x-amz-server-side-encryption': AES256
+
+Outputs:
+  StateTableName:
+    Description: DynamoDB state table name
+    Value: !Ref StateTable
+    Export:
+      Name: !Sub ${EnvironmentName}-state-table-name
+
+  StateTableArn:
+    Description: DynamoDB state table ARN
+    Value: !GetAtt StateTable.Arn
+    Export:
+      Name: !Sub ${EnvironmentName}-state-table-arn
+
+  AuditTableName:
+    Description: DynamoDB audit table name
+    Value: !Ref AuditTable
+    Export:
+      Name: !Sub ${EnvironmentName}-audit-table-name
+
+  AuditTableArn:
+    Description: DynamoDB audit table ARN
+    Value: !GetAtt AuditTable.Arn
+    Export:
+      Name: !Sub ${EnvironmentName}-audit-table-arn
+
+  AuditTableStreamArn:
+    Description: DynamoDB audit table stream ARN
+    Value: !GetAtt AuditTable.StreamArn
+    Export:
+      Name: !Sub ${EnvironmentName}-audit-table-stream-arn
+
+  ConfigBucketName:
+    Description: S3 config bucket name
+    Value: !Ref ConfigBucket
+    Export:
+      Name: !Sub ${EnvironmentName}-config-bucket-name
+
+  ConfigBucketArn:
+    Description: S3 config bucket ARN
+    Value: !GetAtt ConfigBucket.Arn
+    Export:
+      Name: !Sub ${EnvironmentName}-config-bucket-arn
+
+  AuditArchiveBucketName:
+    Description: S3 audit archive bucket name
+    Value: !Ref AuditArchiveBucket
+    Export:
+      Name: !Sub ${EnvironmentName}-audit-archive-bucket-name
+
+  AuditArchiveBucketArn:
+    Description: S3 audit archive bucket ARN
+    Value: !GetAtt AuditArchiveBucket.Arn
+    Export:
+      Name: !Sub ${EnvironmentName}-audit-archive-bucket-arn

@@ -1,0 +1,34 @@
+# Policy: Environment Tag Validation
+# Ensures Environment tag has valid values (production, staging, development)
+
+policy_id: "compliance-001"
+name: "Environment Tag Validation"
+description: "Environment tag must be one of: production, staging, development, test"
+policy_type: "compliance"
+
+resource_types:
+  - "ec2:instance"
+  - "rds:instance"
+  - "s3:bucket"
+  - "lambda:function"
+
+conditions:
+  - field: "tags.Environment"
+    operator: "in"
+    value:
+      - "production"
+      - "staging"
+      - "development"
+      - "test"
+
+# Remediation: Tag with 'unknown' if invalid value
+remediation:
+  auto_remediate: false
+  action_type: "add_tag"
+  parameters:
+    tags:
+      Environment: "unknown"
+      ValidationFailed: "true"
+
+requires_confirmation: true
+severity: "MEDIUM"

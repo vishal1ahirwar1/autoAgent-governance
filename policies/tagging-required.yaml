@@ -1,0 +1,42 @@
+# Policy: Required Tags
+# Ensures all resources have required tags for proper organization and cost allocation
+
+policy_id: "tagging-001"
+name: "Required Tags Policy"
+description: "All resources must have Environment, Owner, and CostCenter tags"
+policy_type: "tagging"
+
+# Apply to all resource types
+resource_types:
+  - "ec2:instance"
+  - "ec2:volume"
+  - "s3:bucket"
+  - "rds:instance"
+  - "lambda:function"
+  - "dynamodb:table"
+
+# Check that required tags exist
+conditions:
+  - field: "tags.Environment"
+    operator: "exists"
+    value: true
+  - field: "tags.Owner"
+    operator: "exists"
+    value: true
+  - field: "tags.CostCenter"
+    operator: "exists"
+    value: true
+
+# Remediation: Prompt user to add missing tags
+remediation:
+  auto_remediate: false
+  action_type: "add_tag"
+  parameters:
+    # Default tags to add if missing (user will be prompted to confirm)
+    tags:
+      Environment: "untagged"
+      Owner: "unknown"
+      CostCenter: "unassigned"
+
+requires_confirmation: true
+severity: "MEDIUM"

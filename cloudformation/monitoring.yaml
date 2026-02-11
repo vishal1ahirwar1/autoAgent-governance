@@ -1,0 +1,334 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'AWS Governance Agent - Monitoring and Notifications (CloudWatch, SNS, EventBridge)'
+
+Parameters:
+  EnvironmentName:
+    Type: String
+    Default: governance-agent
+    Description: Environment name prefix for resources
+  
+  AlertEmailAddress:
+    Type: String
+    Description: Email address for critical alerts
+    Default: ''
+  
+  PromptEmailAddress:
+    Type: String
+    Description: Email address for user prompts and confirmations
+    Default: ''
+  
+  EnableEventBridge:
+    Type: String
+    Default: 'false'
+    AllowedValues:
+      - 'true'
+      - 'false'
+    Description: Enable EventBridge rules for event-driven governance
+
+Conditions:
+  HasAlertEmail: !Not [!Equals [!Ref AlertEmailAddress, '']]
+  HasPromptEmail: !Not [!Equals [!Ref PromptEmailAddress, '']]
+  EventBridgeEnabled: !Equals [!Ref EnableEventBridge, 'true']
+
+Resources:
+  # CloudWatch Log Groups
+  ApplicationLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/governance-agent/${EnvironmentName}/application
+      RetentionInDays: 30
+      Tags:
+        - Key: Name
+          Value: !Sub ${EnvironmentName}-application-logs
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+  AuditLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/governance-agent/${EnvironmentName}/audit
+      RetentionInDays: 365
+      Tags:
+        - Key: Name
+          Value: !Sub ${EnvironmentName}-audit-logs
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+  # SNS Topics
+  AlertsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub ${EnvironmentName}-alerts
+      DisplayName: Governance Agent Critical Alerts
+      Tags:
+        - Key: Name
+          Value: !Sub ${EnvironmentName}-alerts-topic
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+  AlertsTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics:
+        - !Ref AlertsTopic
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: cloudwatch.amazonaws.com
+            Action:
+              - SNS:Publish
+            Resource: !Ref AlertsTopic
+
+  AlertEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasAlertEmail
+    Properties:
+      Protocol: email
+      TopicArn: !Ref AlertsTopic
+      Endpoint: !Ref AlertEmailAddress
+
+  PromptsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub ${EnvironmentName}-prompts
+      DisplayName: Governance Agent User Prompts
+      Tags:
+        - Key: Name
+          Value: !Sub ${EnvironmentName}-prompts-topic
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+  PromptsTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics:
+        - !Ref PromptsTopic
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: events.amazonaws.com
+            Action:
+              - SNS:Publish
+            Resource: !Ref PromptsTopic
+
+  PromptEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasPromptEmail
+    Properties:
+      Protocol: email
+      TopicArn: !Ref PromptsTopic
+      Endpoint: !Ref PromptEmailAddress
+
+  # CloudWatch Alarms
+  ErrorRateAlarm:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      FilterPattern: '[timestamp, request_id, level = ERROR*, ...]'
+      LogGroupName: !Ref ApplicationLogGroup
+      MetricTransformations:
+        - MetricName: ErrorCount
+          MetricNamespace: !Sub ${EnvironmentName}/GovernanceAgent
+          MetricValue: '1'
+          DefaultValue: 0
+
+  HighErrorRateAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${EnvironmentName}-high-error-rate
+      AlarmDescription: Alert when error rate exceeds threshold
+      MetricName: ErrorCount
+      Namespace: !Sub ${EnvironmentName}/GovernanceAgent
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 10
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions:
+        - !Ref AlertsTopic
+      TreatMissingData: notBreaching
+
+  PolicyViolationMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      FilterPattern: '[timestamp, request_id, level, msg = "Policy violation detected*", ...]'
+      LogGroupName: !Ref ApplicationLogGroup
+      MetricTransformations:
+        - MetricName: PolicyViolationCount
+          MetricNamespace: !Sub ${EnvironmentName}/GovernanceAgent
+          MetricValue: '1'
+          DefaultValue: 0
+
+  RemediationExecutionMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      FilterPattern: '[timestamp, request_id, level, msg = "Remediation executed*", ...]'
+      LogGroupName: !Ref ApplicationLogGroup
+      MetricTransformations:
+        - MetricName: RemediationCount
+          MetricNamespace: !Sub ${EnvironmentName}/GovernanceAgent
+          MetricValue: '1'
+          DefaultValue: 0
+
+  ConfirmationTimeoutMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      FilterPattern: '[timestamp, request_id, level, msg = "Confirmation timeout*", ...]'
+      LogGroupName: !Ref ApplicationLogGroup
+      MetricTransformations:
+        - MetricName: ConfirmationTimeoutCount
+          MetricNamespace: !Sub ${EnvironmentName}/GovernanceAgent
+          MetricValue: '1'
+          DefaultValue: 0
+
+  HighConfirmationTimeoutAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${EnvironmentName}-high-confirmation-timeouts
+      AlarmDescription: Alert when confirmation timeouts exceed threshold
+      MetricName: ConfirmationTimeoutCount
+      Namespace: !Sub ${EnvironmentName}/GovernanceAgent
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions:
+        - !Ref AlertsTopic
+      TreatMissingData: notBreaching
+
+  # EventBridge Rules (Optional)
+  EC2StateChangeRule:
+    Type: AWS::Events::Rule
+    Condition: EventBridgeEnabled
+    Properties:
+      Name: !Sub ${EnvironmentName}-ec2-state-change
+      Description: Trigger governance agent on EC2 instance state changes
+      EventPattern:
+        source:
+          - aws.ec2
+        detail-type:
+          - EC2 Instance State-change Notification
+      State: ENABLED
+      Targets:
+        - Arn: !Ref PromptsTopic
+          Id: PromptsTopicTarget
+
+  S3BucketCreationRule:
+    Type: AWS::Events::Rule
+    Condition: EventBridgeEnabled
+    Properties:
+      Name: !Sub ${EnvironmentName}-s3-bucket-creation
+      Description: Trigger governance agent on S3 bucket creation
+      EventPattern:
+        source:
+          - aws.s3
+        detail-type:
+          - AWS API Call via CloudTrail
+        detail:
+          eventName:
+            - CreateBucket
+      State: ENABLED
+      Targets:
+        - Arn: !Ref PromptsTopic
+          Id: PromptsTopicTarget
+
+  IAMRoleCreationRule:
+    Type: AWS::Events::Rule
+    Condition: EventBridgeEnabled
+    Properties:
+      Name: !Sub ${EnvironmentName}-iam-role-creation
+      Description: Trigger governance agent on IAM role creation
+      EventPattern:
+        source:
+          - aws.iam
+        detail-type:
+          - AWS API Call via CloudTrail
+        detail:
+          eventName:
+            - CreateRole
+      State: ENABLED
+      Targets:
+        - Arn: !Ref PromptsTopic
+          Id: PromptsTopicTarget
+
+  # CloudWatch Dashboard
+  GovernanceDashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: !Sub ${EnvironmentName}-governance-dashboard
+      DashboardBody: !Sub |
+        {
+          "widgets": [
+            {
+              "type": "metric",
+              "properties": {
+                "metrics": [
+                  ["${EnvironmentName}/GovernanceAgent", "ErrorCount", {"stat": "Sum"}],
+                  [".", "PolicyViolationCount", {"stat": "Sum"}],
+                  [".", "RemediationCount", {"stat": "Sum"}],
+                  [".", "ConfirmationTimeoutCount", {"stat": "Sum"}]
+                ],
+                "period": 300,
+                "stat": "Sum",
+                "region": "${AWS::Region}",
+                "title": "Governance Agent Metrics",
+                "yAxis": {
+                  "left": {
+                    "min": 0
+                  }
+                }
+              }
+            },
+            {
+              "type": "log",
+              "properties": {
+                "query": "SOURCE '${ApplicationLogGroup}'\n| fields @timestamp, level, message\n| filter level = 'ERROR'\n| sort @timestamp desc\n| limit 20",
+                "region": "${AWS::Region}",
+                "title": "Recent Errors",
+                "stacked": false
+              }
+            },
+            {
+              "type": "log",
+              "properties": {
+                "query": "SOURCE '${AuditLogGroup}'\n| fields @timestamp, event_type, resource_id, action\n| sort @timestamp desc\n| limit 20",
+                "region": "${AWS::Region}",
+                "title": "Recent Audit Events",
+                "stacked": false
+              }
+            }
+          ]
+        }
+
+Outputs:
+  ApplicationLogGroupName:
+    Description: CloudWatch log group for application logs
+    Value: !Ref ApplicationLogGroup
+    Export:
+      Name: !Sub ${EnvironmentName}-application-log-group
+
+  AuditLogGroupName:
+    Description: CloudWatch log group for audit logs
+    Value: !Ref AuditLogGroup
+    Export:
+      Name: !Sub ${EnvironmentName}-audit-log-group
+
+  AlertsTopicArn:
+    Description: SNS topic ARN for critical alerts
+    Value: !Ref AlertsTopic
+    Export:
+      Name: !Sub ${EnvironmentName}-alerts-topic-arn
+
+  PromptsTopicArn:
+    Description: SNS topic ARN for user prompts
+    Value: !Ref PromptsTopic
+    Export:
+      Name: !Sub ${EnvironmentName}-prompts-topic-arn
+
+  DashboardURL:
+    Description: URL to CloudWatch dashboard
+    Value: !Sub https://console.aws.amazon.com/cloudwatch/home?region=${AWS::Region}#dashboards:name=${GovernanceDashboard}

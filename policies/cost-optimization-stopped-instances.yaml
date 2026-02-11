@@ -1,0 +1,32 @@
+# Policy: Stopped EC2 Instances
+# Identifies EC2 instances that have been stopped for more than 30 days
+
+policy_id: "cost-002"
+name: "Long-Stopped EC2 Instances"
+description: "EC2 instances stopped for more than 30 days should be terminated to reduce EBS storage costs"
+policy_type: "cost"
+
+resource_types:
+  - "ec2:instance"
+
+conditions:
+  - field: "state"
+    operator: "eq"
+    value: "stopped"
+  - field: "stopped_days"
+    operator: "gt"
+    value: 30
+
+# Remediation: Terminate long-stopped instances after confirmation
+remediation:
+  auto_remediate: false
+  action_type: "delete_resource"
+  parameters:
+    # Optional: Create AMI backup before termination
+    create_ami: true
+    ami_description: "Backup before termination by governance agent"
+    # Optional: Create snapshots of attached volumes
+    create_snapshots: true
+
+requires_confirmation: true
+severity: "MEDIUM"

@@ -1,0 +1,26 @@
+# Policy: EC2 Untagged Instances
+# Automatically tags EC2 instances that are missing the Name tag
+
+policy_id: "tagging-002"
+name: "EC2 Instance Name Tag"
+description: "EC2 instances must have a Name tag for easy identification"
+policy_type: "tagging"
+
+resource_types:
+  - "ec2:instance"
+
+conditions:
+  - field: "tags.Name"
+    operator: "not_exists"
+    value: true
+
+# Remediation: Automatically add a default Name tag
+remediation:
+  auto_remediate: true
+  action_type: "add_tag"
+  parameters:
+    tags:
+      Name: "unnamed-instance"
+
+requires_confirmation: false
+severity: "LOW"

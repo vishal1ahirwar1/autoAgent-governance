@@ -1,0 +1,304 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'AWS Governance Agent - Master Stack (Orchestrates all nested stacks)'
+
+Parameters:
+  EnvironmentName:
+    Type: String
+    Default: governance-agent
+    Description: Environment name prefix for resources
+    AllowedPattern: ^[a-z][a-z0-9-]*$
+    ConstraintDescription: Must start with a letter and contain only lowercase letters, numbers, and hyphens
+  
+  TemplatesBucketName:
+    Type: String
+    Description: S3 bucket containing CloudFormation templates
+  
+  TemplatesBucketPrefix:
+    Type: String
+    Default: cloudformation
+    Description: S3 prefix for CloudFormation templates
+  
+  # Network Parameters
+  VpcCIDR:
+    Type: String
+    Default: 10.0.0.0/16
+    Description: CIDR block for VPC
+  
+  PublicSubnet1CIDR:
+    Type: String
+    Default: 10.0.1.0/24
+    Description: CIDR block for public subnet in AZ1
+  
+  PublicSubnet2CIDR:
+    Type: String
+    Default: 10.0.2.0/24
+    Description: CIDR block for public subnet in AZ2
+  
+  PrivateSubnet1CIDR:
+    Type: String
+    Default: 10.0.11.0/24
+    Description: CIDR block for private subnet in AZ1
+  
+  PrivateSubnet2CIDR:
+    Type: String
+    Default: 10.0.12.0/24
+    Description: CIDR block for private subnet in AZ2
+  
+  # Storage Parameters
+  AuditArchiveRetentionDays:
+    Type: Number
+    Default: 2555
+    Description: Number of days to retain audit logs in S3 (default 7 years)
+  
+  AuditArchiveTransitionDays:
+    Type: Number
+    Default: 90
+    Description: Number of days before transitioning audit logs to Glacier
+  
+  # IAM Parameters
+  CrossAccountRoleArns:
+    Type: CommaDelimitedList
+    Default: ''
+    Description: Comma-separated list of cross-account role ARNs to assume (optional)
+  
+  # Monitoring Parameters
+  AlertEmailAddress:
+    Type: String
+    Description: Email address for critical alerts
+    Default: ''
+  
+  PromptEmailAddress:
+    Type: String
+    Description: Email address for user prompts and confirmations
+    Default: ''
+  
+  EnableEventBridge:
+    Type: String
+    Default: 'false'
+    AllowedValues:
+      - 'true'
+      - 'false'
+    Description: Enable EventBridge rules for event-driven governance
+  
+  # Compute Parameters
+  ContainerImage:
+    Type: String
+    Default: 'public.ecr.aws/docker/library/python:3.11-slim'
+    Description: Docker image for the governance agent
+  
+  TaskCPU:
+    Type: String
+    Default: '512'
+    AllowedValues:
+      - '256'
+      - '512'
+      - '1024'
+      - '2048'
+      - '4096'
+    Description: CPU units for the task (256 = 0.25 vCPU)
+  
+  TaskMemory:
+    Type: String
+    Default: '1024'
+    AllowedValues:
+      - '512'
+      - '1024'
+      - '2048'
+      - '3072'
+      - '4096'
+      - '5120'
+      - '6144'
+      - '7168'
+      - '8192'
+    Description: Memory for the task in MB
+  
+  DesiredCount:
+    Type: Number
+    Default: 1
+    MinValue: 1
+    MaxValue: 10
+    Description: Desired number of tasks to run
+  
+  MinCapacity:
+    Type: Number
+    Default: 1
+    MinValue: 1
+    MaxValue: 10
+    Description: Minimum number of tasks for auto-scaling
+  
+  MaxCapacity:
+    Type: Number
+    Default: 3
+    MinValue: 1
+    MaxValue: 10
+    Description: Maximum number of tasks for auto-scaling
+
+Resources:
+  # Network Stack
+  NetworkStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: !Sub https://${TemplatesBucketName}.s3.${AWS::Region}.amazonaws.com/${TemplatesBucketPrefix}/network.yaml
+      Parameters:
+        EnvironmentName: !Ref EnvironmentName
+        VpcCIDR: !Ref VpcCIDR
+        PublicSubnet1CIDR: !Ref PublicSubnet1CIDR
+        PublicSubnet2CIDR: !Ref PublicSubnet2CIDR
+        PrivateSubnet1CIDR: !Ref PrivateSubnet1CIDR
+        PrivateSubnet2CIDR: !Ref PrivateSubnet2CIDR
+      Tags:
+        - Key: Name
+          Value: !Sub ${EnvironmentName}-network-stack
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+  # Storage Stack
+  StorageStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: !Sub https://${TemplatesBucketName}.s3.${AWS::Region}.amazonaws.com/${TemplatesBucketPrefix}/storage.yaml
+      Parameters:
+        EnvironmentName: !Ref EnvironmentName
+        AuditArchiveRetentionDays: !Ref AuditArchiveRetentionDays
+        AuditArchiveTransitionDays: !Ref AuditArchiveTransitionDays
+      Tags:
+        - Key: Name
+          Value: !Sub ${EnvironmentName}-storage-stack
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+  # IAM Stack
+  IAMStack:
+    Type: AWS::CloudFormation::Stack
+    DependsOn:
+      - StorageStack
+    Properties:
+      TemplateURL: !Sub https://${TemplatesBucketName}.s3.${AWS::Region}.amazonaws.com/${TemplatesBucketPrefix}/iam.yaml
+      Parameters:
+        EnvironmentName: !Ref EnvironmentName
+        StateTableArn: !GetAtt StorageStack.Outputs.StateTableArn
+        AuditTableArn: !GetAtt StorageStack.Outputs.AuditTableArn
+        ConfigBucketArn: !GetAtt StorageStack.Outputs.ConfigBucketArn
+        AuditArchiveBucketArn: !GetAtt StorageStack.Outputs.AuditArchiveBucketArn
+        CrossAccountRoleArns: !Join [',', !Ref CrossAccountRoleArns]
+      Tags:
+        - Key: Name
+          Value: !Sub ${EnvironmentName}-iam-stack
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+  # Monitoring Stack
+  MonitoringStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: !Sub https://${TemplatesBucketName}.s3.${AWS::Region}.amazonaws.com/${TemplatesBucketPrefix}/monitoring.yaml
+      Parameters:
+        EnvironmentName: !Ref EnvironmentName
+        AlertEmailAddress: !Ref AlertEmailAddress
+        PromptEmailAddress: !Ref PromptEmailAddress
+        EnableEventBridge: !Ref EnableEventBridge
+      Tags:
+        - Key: Name
+          Value: !Sub ${EnvironmentName}-monitoring-stack
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+  # Compute Stack
+  ComputeStack:
+    Type: AWS::CloudFormation::Stack
+    DependsOn:
+      - NetworkStack
+      - IAMStack
+      - MonitoringStack
+    Properties:
+      TemplateURL: !Sub https://${TemplatesBucketName}.s3.${AWS::Region}.amazonaws.com/${TemplatesBucketPrefix}/compute.yaml
+      Parameters:
+        EnvironmentName: !Ref EnvironmentName
+        VpcId: !GetAtt NetworkStack.Outputs.VPC
+        PrivateSubnets: !GetAtt NetworkStack.Outputs.PrivateSubnets
+        ECSTaskSecurityGroup: !GetAtt NetworkStack.Outputs.ECSTaskSecurityGroup
+        ECSExecutionRoleArn: !GetAtt IAMStack.Outputs.ECSExecutionRoleArn
+        ECSTaskRoleArn: !GetAtt IAMStack.Outputs.ECSTaskRoleArn
+        ApplicationLogGroup: !GetAtt MonitoringStack.Outputs.ApplicationLogGroupName
+        ContainerImage: !Ref ContainerImage
+        TaskCPU: !Ref TaskCPU
+        TaskMemory: !Ref TaskMemory
+        DesiredCount: !Ref DesiredCount
+        MinCapacity: !Ref MinCapacity
+        MaxCapacity: !Ref MaxCapacity
+      Tags:
+        - Key: Name
+          Value: !Sub ${EnvironmentName}-compute-stack
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+Outputs:
+  # Network Outputs
+  VpcId:
+    Description: VPC ID
+    Value: !GetAtt NetworkStack.Outputs.VPC
+    Export:
+      Name: !Sub ${EnvironmentName}-vpc-id
+
+  PrivateSubnets:
+    Description: Private subnet IDs
+    Value: !GetAtt NetworkStack.Outputs.PrivateSubnets
+    Export:
+      Name: !Sub ${EnvironmentName}-private-subnets
+
+  # Storage Outputs
+  StateTableName:
+    Description: DynamoDB state table name
+    Value: !GetAtt StorageStack.Outputs.StateTableName
+
+  AuditTableName:
+    Description: DynamoDB audit table name
+    Value: !GetAtt StorageStack.Outputs.AuditTableName
+
+  ConfigBucketName:
+    Description: S3 config bucket name
+    Value: !GetAtt StorageStack.Outputs.ConfigBucketName
+
+  AuditArchiveBucketName:
+    Description: S3 audit archive bucket name
+    Value: !GetAtt StorageStack.Outputs.AuditArchiveBucketName
+
+  # IAM Outputs
+  ECSTaskRoleArn:
+    Description: ECS task role ARN
+    Value: !GetAtt IAMStack.Outputs.ECSTaskRoleArn
+
+  # Monitoring Outputs
+  AlertsTopicArn:
+    Description: SNS alerts topic ARN
+    Value: !GetAtt MonitoringStack.Outputs.AlertsTopicArn
+
+  PromptsTopicArn:
+    Description: SNS prompts topic ARN
+    Value: !GetAtt MonitoringStack.Outputs.PromptsTopicArn
+
+  DashboardURL:
+    Description: CloudWatch dashboard URL
+    Value: !GetAtt MonitoringStack.Outputs.DashboardURL
+
+  # Compute Outputs
+  ECSClusterName:
+    Description: ECS cluster name
+    Value: !GetAtt ComputeStack.Outputs.ECSClusterName
+
+  ECSServiceName:
+    Description: ECS service name
+    Value: !GetAtt ComputeStack.Outputs.ECSServiceName
+
+  # Deployment Information
+  StackName:
+    Description: Name of this master stack
+    Value: !Ref AWS::StackName
+
+  Region:
+    Description: AWS region where stack is deployed
+    Value: !Ref AWS::Region
+
+  AccountId:
+    Description: AWS account ID
+    Value: !Ref AWS::AccountId

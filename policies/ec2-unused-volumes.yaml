@@ -1,0 +1,30 @@
+# Policy: Unused EBS Volumes
+# Identifies and deletes EBS volumes that are not attached to any instance
+
+policy_id: "cost-001"
+name: "Delete Unused EBS Volumes"
+description: "EBS volumes that are not attached to any instance should be deleted to reduce costs"
+policy_type: "cost"
+
+resource_types:
+  - "ec2:volume"
+
+conditions:
+  - field: "state"
+    operator: "eq"
+    value: "available"
+  - field: "attachments"
+    operator: "not_exists"
+    value: true
+
+# Remediation: Delete unattached volumes after confirmation
+remediation:
+  auto_remediate: false
+  action_type: "delete_resource"
+  parameters:
+    # Optional: Create snapshot before deletion
+    create_snapshot: true
+    snapshot_description: "Backup before deletion by governance agent"
+
+requires_confirmation: true
+severity: "MEDIUM"

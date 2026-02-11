@@ -1,0 +1,30 @@
+# Policy: Unused IAM Roles
+# Identifies IAM roles that haven't been used in the last 90 days
+
+policy_id: "security-002"
+name: "Unused IAM Roles"
+description: "IAM roles that haven't been used in 90 days should be reviewed and potentially deleted"
+policy_type: "security"
+
+resource_types:
+  - "iam:role"
+
+conditions:
+  - field: "last_used_days"
+    operator: "gt"
+    value: 90
+
+# Remediation: Notify user to review unused roles
+# Note: Deletion of IAM roles is high-risk and should always require confirmation
+remediation:
+  auto_remediate: false
+  action_type: "delete_resource"
+  parameters:
+    # Optional: Add a tag to mark for deletion instead of immediate deletion
+    # action_type: "add_tag"
+    # tags:
+    #   Status: "marked-for-deletion"
+    #   MarkedDate: "{{ current_date }}"
+
+requires_confirmation: true
+severity: "MEDIUM"

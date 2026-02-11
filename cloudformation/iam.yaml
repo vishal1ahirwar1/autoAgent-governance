@@ -1,0 +1,312 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'AWS Governance Agent - IAM Roles and Policies'
+
+Parameters:
+  EnvironmentName:
+    Type: String
+    Default: governance-agent
+    Description: Environment name prefix for resources
+  
+  StateTableArn:
+    Type: String
+    Description: ARN of the DynamoDB state table
+  
+  AuditTableArn:
+    Type: String
+    Description: ARN of the DynamoDB audit table
+  
+  ConfigBucketArn:
+    Type: String
+    Description: ARN of the S3 config bucket
+  
+  AuditArchiveBucketArn:
+    Type: String
+    Description: ARN of the S3 audit archive bucket
+  
+  CrossAccountRoleArns:
+    Type: CommaDelimitedList
+    Default: ''
+    Description: Comma-separated list of cross-account role ARNs to assume (optional)
+
+Conditions:
+  HasCrossAccountRoles: !Not [!Equals [!Join ['', !Ref CrossAccountRoleArns], '']]
+
+Resources:
+  # ECS Execution Role - Used by ECS to pull images and write logs
+  ECSExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub ${EnvironmentName}-ecs-execution-role
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+      Policies:
+        - PolicyName: SecretsManagerAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - secretsmanager:GetSecretValue
+                  - secretsmanager:DescribeSecret
+                Resource: !Sub arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${EnvironmentName}/*
+        - PolicyName: SSMParameterAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ssm:GetParameter
+                  - ssm:GetParameters
+                  - ssm:GetParametersByPath
+                Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${EnvironmentName}/*
+      Tags:
+        - Key: Name
+          Value: !Sub ${EnvironmentName}-ecs-execution-role
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+  # ECS Task Role - Used by the governance agent application
+  ECSTaskRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub ${EnvironmentName}-ecs-task-role
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      Tags:
+        - Key: Name
+          Value: !Sub ${EnvironmentName}-ecs-task-role
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+  # DynamoDB Access Policy
+  DynamoDBAccessPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: DynamoDBAccess
+      Roles:
+        - !Ref ECSTaskRole
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action:
+              - dynamodb:PutItem
+              - dynamodb:GetItem
+              - dynamodb:UpdateItem
+              - dynamodb:DeleteItem
+              - dynamodb:Query
+              - dynamodb:Scan
+              - dynamodb:BatchWriteItem
+              - dynamodb:BatchGetItem
+            Resource:
+              - !Ref StateTableArn
+              - !Sub ${StateTableArn}/index/*
+              - !Ref AuditTableArn
+              - !Sub ${AuditTableArn}/index/*
+
+  # S3 Access Policy
+  S3AccessPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: S3Access
+      Roles:
+        - !Ref ECSTaskRole
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action:
+              - s3:GetObject
+              - s3:ListBucket
+            Resource:
+              - !Ref ConfigBucketArn
+              - !Sub ${ConfigBucketArn}/*
+          - Effect: Allow
+            Action:
+              - s3:PutObject
+              - s3:GetObject
+              - s3:ListBucket
+            Resource:
+              - !Ref AuditArchiveBucketArn
+              - !Sub ${AuditArchiveBucketArn}/*
+
+  # SNS Publishing Policy
+  SNSPublishPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: SNSPublish
+      Roles:
+        - !Ref ECSTaskRole
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action:
+              - sns:Publish
+            Resource: !Sub arn:aws:sns:${AWS::Region}:${AWS::AccountId}:${EnvironmentName}-*
+
+  # AWS Resource Discovery and Management Policy
+  ResourceManagementPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: ResourceManagement
+      Roles:
+        - !Ref ECSTaskRole
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          # EC2 Permissions
+          - Effect: Allow
+            Action:
+              - ec2:DescribeInstances
+              - ec2:DescribeVolumes
+              - ec2:DescribeSnapshots
+              - ec2:DescribeSecurityGroups
+              - ec2:DescribeVpcs
+              - ec2:DescribeSubnets
+              - ec2:DescribeRegions
+              - ec2:DescribeTags
+              - ec2:CreateTags
+              - ec2:DeleteTags
+              - ec2:StopInstances
+              - ec2:TerminateInstances
+              - ec2:ModifyInstanceAttribute
+            Resource: '*'
+          # S3 Permissions
+          - Effect: Allow
+            Action:
+              - s3:ListAllMyBuckets
+              - s3:ListBucket
+              - s3:GetBucketTagging
+              - s3:PutBucketTagging
+              - s3:GetBucketEncryption
+              - s3:PutBucketEncryption
+              - s3:GetBucketVersioning
+              - s3:PutBucketVersioning
+              - s3:GetBucketPublicAccessBlock
+              - s3:PutBucketPublicAccessBlock
+              - s3:DeleteBucket
+            Resource: '*'
+          # IAM Permissions
+          - Effect: Allow
+            Action:
+              - iam:ListUsers
+              - iam:ListRoles
+              - iam:ListPolicies
+              - iam:GetUser
+              - iam:GetRole
+              - iam:GetPolicy
+              - iam:ListUserTags
+              - iam:ListRoleTags
+              - iam:TagUser
+              - iam:TagRole
+              - iam:UntagUser
+              - iam:UntagRole
+              - iam:DeleteUser
+              - iam:DeleteRole
+            Resource: '*'
+          # RDS Permissions
+          - Effect: Allow
+            Action:
+              - rds:DescribeDBInstances
+              - rds:DescribeDBClusters
+              - rds:ListTagsForResource
+              - rds:AddTagsToResource
+              - rds:RemoveTagsFromResource
+              - rds:StopDBInstance
+              - rds:DeleteDBInstance
+              - rds:ModifyDBInstance
+            Resource: '*'
+          # Lambda Permissions
+          - Effect: Allow
+            Action:
+              - lambda:ListFunctions
+              - lambda:GetFunction
+              - lambda:ListTags
+              - lambda:TagResource
+              - lambda:UntagResource
+              - lambda:DeleteFunction
+              - lambda:UpdateFunctionConfiguration
+            Resource: '*'
+          # CloudWatch Logs Permissions
+          - Effect: Allow
+            Action:
+              - logs:CreateLogGroup
+              - logs:CreateLogStream
+              - logs:PutLogEvents
+            Resource: !Sub arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/governance-agent/*
+
+  # Cross-Account Assume Role Policy
+  CrossAccountAssumeRolePolicy:
+    Type: AWS::IAM::Policy
+    Condition: HasCrossAccountRoles
+    Properties:
+      PolicyName: CrossAccountAssumeRole
+      Roles:
+        - !Ref ECSTaskRole
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action:
+              - sts:AssumeRole
+            Resource: !Ref CrossAccountRoleArns
+
+  # Secrets Manager and SSM Parameter Store Access
+  SecretsAccessPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: SecretsAccess
+      Roles:
+        - !Ref ECSTaskRole
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action:
+              - secretsmanager:GetSecretValue
+              - secretsmanager:DescribeSecret
+            Resource: !Sub arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${EnvironmentName}/*
+          - Effect: Allow
+            Action:
+              - ssm:GetParameter
+              - ssm:GetParameters
+              - ssm:GetParametersByPath
+            Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${EnvironmentName}/*
+
+Outputs:
+  ECSExecutionRoleArn:
+    Description: ARN of the ECS execution role
+    Value: !GetAtt ECSExecutionRole.Arn
+    Export:
+      Name: !Sub ${EnvironmentName}-ecs-execution-role-arn
+
+  ECSTaskRoleArn:
+    Description: ARN of the ECS task role
+    Value: !GetAtt ECSTaskRole.Arn
+    Export:
+      Name: !Sub ${EnvironmentName}-ecs-task-role-arn
+
+  ECSExecutionRoleName:
+    Description: Name of the ECS execution role
+    Value: !Ref ECSExecutionRole
+    Export:
+      Name: !Sub ${EnvironmentName}-ecs-execution-role-name
+
+  ECSTaskRoleName:
+    Description: Name of the ECS task role
+    Value: !Ref ECSTaskRole
+    Export:
+      Name: !Sub ${EnvironmentName}-ecs-task-role-name

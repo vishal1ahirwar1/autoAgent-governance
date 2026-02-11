@@ -1,0 +1,95 @@
+version: '3.8'
+
+services:
+  governance-agent:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: aws-governance-agent:latest
+    container_name: governance-agent
+    
+    # Environment variables for configuration
+    environment:
+      # Logging
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - PYTHONUNBUFFERED=1
+      
+      # AWS Configuration
+      - AWS_REGION=${AWS_REGION:-us-east-1}
+      - AWS_DEFAULT_REGION=${AWS_DEFAULT_REGION:-us-east-1}
+      
+      # AWS Credentials (for local testing only - use IAM roles in production)
+      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
+      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
+      - AWS_SESSION_TOKEN=${AWS_SESSION_TOKEN}
+      
+      # Application Configuration (if not using config file)
+      - AWS_REGIONS=${AWS_REGIONS}
+      - AWS_ACCOUNTS=${AWS_ACCOUNTS}
+      - POLICY_SOURCE=${POLICY_SOURCE}
+      - AUDIT_DYNAMODB_TABLE=${AUDIT_DYNAMODB_TABLE}
+      - AUDIT_S3_BUCKET=${AUDIT_S3_BUCKET}
+      - DISCOVERY_INTERVAL=${DISCOVERY_INTERVAL:-300}
+      
+      # Optional: Use config file instead
+      # - CONFIG_FILE=/app/config/config.yaml
+    
+    # Mount configuration file (optional)
+    volumes:
+      - ./config.yaml:/app/config/config.yaml:ro
+      # Mount AWS credentials for local development (not recommended for production)
+      # - ~/.aws:/home/governance/.aws:ro
+    
+    # Resource limits
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+    
+    # Restart policy
+    restart: unless-stopped
+    
+    # Logging configuration for CloudWatch-compatible format
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+        labels: "service,environment"
+        tag: "{{.Name}}/{{.ID}}"
+    
+    # Health check
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys; sys.exit(0)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    
+    # Labels for organization
+    labels:
+      - "service=aws-governance-agent"
+      - "environment=${ENVIRONMENT:-development}"
+      - "version=1.0.0"
+
+# Optional: LocalStack for local AWS testing
+  localstack:
+    image: localstack/localstack:latest
+    container_name: localstack
+    ports:
+      - "4566:4566"
+    environment:
+      - SERVICES=s3,dynamodb,sns,iam,ec2
+      - DEBUG=1
+      - DATA_DIR=/tmp/localstack/data
+    volumes:
+      - localstack-data:/tmp/localstack
+    profiles:
+      - local-testing
+
+volumes:
+  localstack-data:

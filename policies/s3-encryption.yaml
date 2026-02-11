@@ -1,0 +1,28 @@
+# Policy: S3 Bucket Encryption
+# Ensures all S3 buckets have default encryption enabled
+
+policy_id: "security-001"
+name: "S3 Bucket Encryption Required"
+description: "All S3 buckets must have default encryption enabled for data protection"
+policy_type: "security"
+
+resource_types:
+  - "s3:bucket"
+
+conditions:
+  - field: "encryption.enabled"
+    operator: "eq"
+    value: true
+
+# Remediation: Enable default encryption with AES256
+remediation:
+  auto_remediate: false
+  action_type: "enable_encryption"
+  parameters:
+    encryption_type: "AES256"
+    # Alternative: Use KMS encryption
+    # encryption_type: "aws:kms"
+    # kms_key_id: "arn:aws:kms:us-east-1:123456789012:key/12345678-1234-1234-1234-123456789012"
+
+requires_confirmation: true
+severity: "HIGH"
